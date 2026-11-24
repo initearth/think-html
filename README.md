@@ -28,7 +28,7 @@ $file = html_make($data);
 ## 安装
 
 ```bash
-composer require youvision/think-html
+composer require initearth/think-html
 ```
 
 本包不声明模板引擎的运行时依赖，安装时不会自动拉取 `topthink/think-view`。ThinkPHP 8 项目默认已内置该视图包；若项目中不存在，请先执行：
@@ -105,7 +105,7 @@ $data = [
 ### 生成器
 
 ```php
-use Youvision\ThinkHtml\Generator;
+use Initearth\ThinkHtml\Generator;
 
 $generator = app(Generator::class);
 $file      = $generator->make($data);

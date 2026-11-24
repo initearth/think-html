@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-namespace Youvision\ThinkHtml;
+namespace Initearth\ThinkHtml;
 
 use think\Service as ThinkService;
 

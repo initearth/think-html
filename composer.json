@@ -1,5 +1,5 @@
 {
-    "name": "youvision/think-html",
+    "name": "initearth/think-html",
     "authors": [
         {
             "name": "initearth",
@@ -31,7 +31,7 @@
     },
     "autoload": {
         "psr-4": {
-            "Youvision\\ThinkHtml\\": "src/"
+            "Initearth\\ThinkHtml\\": "src/"
         },
         "files": [
             "src/helper.php"
@@ -40,7 +40,7 @@
     "extra": {
         "think": {
             "services": [
-                "Youvision\\ThinkHtml\\Service"
+                "Initearth\\ThinkHtml\\Service"
             ]
         }
     },

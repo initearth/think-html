@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use Youvision\ThinkHtml\Generator;
+use Initearth\ThinkHtml\Generator;
 
 if (!function_exists('html_make')) {
     /**

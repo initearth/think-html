@@ -1,10 +1,10 @@
 <?php
 declare(strict_types=1);
 
-namespace Youvision\ThinkHtml;
+namespace Initearth\ThinkHtml;
 
 use think\Template;
-use Youvision\ThinkHtml\Exception\GenerateException;
+use Initearth\ThinkHtml\Exception\GenerateException;
 
 /**
  * 静态网站生成器
