@@ -1,61 +1,47 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Initearth\ThinkHtml;
 
+use Initearth\ThinkHtml\contract\GeneratorInterface;
+use Initearth\ThinkHtml\exception\GenerateException;
+use Psr\Log\LoggerInterface;
 use think\Template;
-use Initearth\ThinkHtml\Exception\GenerateException;
 
 /**
- * 静态网站生成器
+ * Generates static HTML files from ThinkPHP templates.
  *
- * 读取模板目录或模板文件，结合站点数据与页面数据渲染，
- * 并将结果写入输出目录，最终返回生成的 HTML 文件路径。
+ * The class owns template resolution, path validation, rendering and atomic
+ * writes. It can be instantiated without the ThinkPHP container.
  */
-class Generator
+final class Generator implements GeneratorInterface
 {
-    protected array $config;
+    private const string DEFAULT_TEMPLATE = 'index';
+
+    /** @var array<string, mixed> */
+    private readonly array $config;
 
     /**
-     * 内置默认配置，与 config/think_html.php 保持一致，便于脱离 ThinkPHP 独立使用
+     * @param array<string, mixed> $config
+     *
+     * @throws GenerateException
      */
-    protected array $defaults = [
-        'template_path'     => null,
-        'output_path'       => null,
-        'default_template'  => 'index',
-        'template_rules'    => ['article' => 'detail', 'category' => 'list'],
-        'template_fallback' => ['default'],
-        'view_suffix'       => 'html',
-        'cache_path'        => null,
-        'overwrite'         => 'always',
-        'suffix'            => 'html',
-        'allowed_suffixes'  => ['html', 'htm', 'shtml'],
-        'charset'           => 'utf-8',
-        'tpl_begin'         => '{',
-        'tpl_end'           => '}',
-        'taglib_begin'      => '{',
-        'taglib_end'        => '}',
-        'template_config'   => [],
-        'debug'             => false,
-    ];
-
     public function __construct(array $config = [])
     {
-        $this->config = array_merge($this->defaults, $config);
-        $this->validateConfig();
+        /** @var array<string, mixed> $default */
+        $default = require __DIR__ . '/config.php';
+
+        /** @var array<string, mixed> $merged */
+        $merged = array_merge($default, $config);
+
+        $this->config = $this->normalizeConfig($merged);
     }
 
-    /**
-     * 生成单个静态页面
-     *
-     * @param array $data 页面数据，包含 site_id（站点根目录）、titleurl（HTML 路径）、template（模板名）等字段
-     *
-     * @return string 生成文件的绝对路径
-     */
     public function make(array $data): string
     {
         if (array_key_exists('data', $data)) {
-            throw new GenerateException('数据字段 data 为模板保留字段，不能由调用方传入');
+            throw new GenerateException('The data key is reserved for template variables.');
         }
 
         $siteId   = $this->resolveSiteId((string) ($data['site_id'] ?? ''));
@@ -87,17 +73,11 @@ class Generator
         return $target;
     }
 
-    /**
-     * 生成首页，默认使用 index 模板
-     */
     public function makeIndex(array $data): string
     {
-        return $this->make($this->withTemplate($data, 'index'));
+        return $this->make($this->withTemplate($data, self::DEFAULT_TEMPLATE));
     }
 
-    /**
-     * 生成列表页，默认使用 list 模板，并补全分页默认值
-     */
     public function makeList(array $data): string
     {
         $data = $this->withTemplate($data, 'list');
@@ -109,105 +89,32 @@ class Generator
         return $this->make($data);
     }
 
-    /**
-     * 生成内容页，默认使用 detail 模板
-     */
     public function makeDetail(array $data): string
     {
         return $this->make($this->withTemplate($data, 'detail'));
     }
 
-    /**
-     * 生成自定义页面，必须显式指定 template
-     */
     public function makeCustom(array $data): string
     {
         if (trim((string) ($data['template'] ?? '')) === '') {
-            throw new GenerateException('自定义页面必须通过 template 指定模板');
+            throw new GenerateException('A custom page requires an explicit template.');
         }
 
         return $this->make($data);
     }
 
     /**
-     * 为语义接口设置默认模板，不覆盖调用方显式指定的模板
-     */
-    protected function withTemplate(array $data, string $template): array
-    {
-        if (trim((string) ($data['template'] ?? '')) === '') {
-            $data['template'] = $template;
-        }
-
-        return $data;
-    }
-
-    /**
-     * 校验构造配置，尽早暴露错误配置
-     */
-    protected function validateConfig(): void
-    {
-        $suffix = strtolower(ltrim((string) $this->config['suffix'], '.'));
-
-        if (!$this->isAllowedSuffix($suffix)) {
-            throw new GenerateException(sprintf('输出扩展名 [%s] 不在允许列表中', $suffix));
-        }
-
-        $this->config['suffix'] = $suffix;
-
-        $viewSuffix = ltrim((string) $this->config['view_suffix'], '.');
-
-        if ($viewSuffix === '' || !preg_match('/^[A-Za-z0-9_-]+$/', $viewSuffix)) {
-            throw new GenerateException(sprintf('模板后缀 [%s] 不合法', $viewSuffix));
-        }
-
-        $this->config['view_suffix'] = $viewSuffix;
-
-        if (!is_array($this->config['template_rules']) || !is_array($this->config['template_fallback'])) {
-            throw new GenerateException('template_rules 与 template_fallback 必须是数组');
-        }
-
-        if (!is_array($this->config['template_config']) || !is_array($this->config['allowed_suffixes'])) {
-            throw new GenerateException('template_config 与 allowed_suffixes 必须是数组');
-        }
-
-        if (!preg_match('/^[A-Za-z0-9_-]+$/', (string) $this->config['charset'])) {
-            throw new GenerateException(sprintf('字符编码 [%s] 不合法', $this->config['charset']));
-        }
-
-        $this->overwriteMode();
-    }
-
-    /**
-     * 规范化站点 ID，作为输出根目录下的站点目录名
-     */
-    protected function resolveSiteId(string $site_id): string
-    {
-        $site_id = trim($site_id);
-
-        if ($site_id === '') {
-            return '';
-        }
-
-        if (!preg_match('/^[0-9A-Za-z_-]+$/', $site_id)) {
-            throw new GenerateException(sprintf(
-                'site_id [%s] 不合法，仅允许字母、数字、下划线和短横线',
-                $site_id
-            ));
-        }
-
-        return $site_id;
-    }
-
-    /**
-     * 解析 titleurl 或自定义路径，得到相对于输出根目录的安全路径
+     * Resolve a title URL into a safe relative output path.
+     *
+     * @throws GenerateException
      */
     public function resolveRelativePath(string $path): string
     {
         $path = trim($path);
 
-        if ($path !== '' && preg_match('#^([a-z][a-z0-9+.\-]*)://#i', $path, $matches)) {
+        if ($path !== '' && preg_match('#^([a-z][a-z0-9+.\-]*)://#i', $path, $matches) === 1) {
             if (!in_array(strtolower($matches[1]), ['http', 'https'], true)) {
-                throw new GenerateException(sprintf('不支持的 URL 协议：%s', $matches[1]));
+                throw new GenerateException(sprintf('Unsupported URL scheme: %s', $matches[1]));
             }
 
             $parsed = parse_url($path, PHP_URL_PATH);
@@ -215,7 +122,7 @@ class Generator
         }
 
         if (str_starts_with($path, '//')) {
-            throw new GenerateException('不支持协议相对 URL，请使用站内路径');
+            throw new GenerateException('Protocol-relative URLs are not supported.');
         }
 
         $path = str_replace('\\', '/', $path);
@@ -238,8 +145,8 @@ class Generator
                 continue;
             }
 
-            if (preg_match('/[\x00-\x1F<>:"|?*]/', $segment)) {
-                throw new GenerateException(sprintf('titleurl 包含非法字符：%s', $segment));
+            if (preg_match('/[\x00-\x1F<>:"|?*]/', $segment) === 1) {
+                throw new GenerateException(sprintf('Invalid character in titleurl: %s', $segment));
             }
 
             $segment = rtrim($segment, '. ');
@@ -250,8 +157,8 @@ class Generator
 
             $name = pathinfo($segment, PATHINFO_FILENAME);
 
-            if (preg_match('/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i', $name)) {
-                throw new GenerateException(sprintf('titleurl 使用了系统保留名称：%s', $segment));
+            if (preg_match('/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i', $name) === 1) {
+                throw new GenerateException(sprintf('Reserved file name in titleurl: %s', $segment));
             }
 
             $segments[] = $segment;
@@ -270,16 +177,111 @@ class Generator
         $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
 
         if ($extension === '') {
-            $path .= '.' . $this->config['suffix'];
-        } elseif (!$this->isAllowedSuffix($extension)) {
-            throw new GenerateException(sprintf('不允许生成扩展名为 [%s] 的静态文件', $extension));
+            return $path . '.' . $this->config['suffix'];
+        }
+
+        /** @var array<int, mixed> $allowed */
+        $allowed = $this->config['allowed_suffixes'];
+
+        if (!$this->isAllowedSuffix($extension, $allowed)) {
+            throw new GenerateException(sprintf('Output extension [%s] is not allowed.', $extension));
         }
 
         return $path;
     }
 
     /**
-     * 渲染模板并返回 HTML 内容
+     * @param array<string, mixed> $data
+     *
+     * @throws GenerateException
+     */
+    /**
+     * @param array<string, mixed> $config
+     *
+     * @return array<string, mixed>
+     *
+     * @throws GenerateException
+     */
+    protected function normalizeConfig(array $config): array
+    {
+        /** @var array<int, mixed> $allowed */
+        $allowed = $config['allowed_suffixes'] ?? [];
+
+        $suffix = strtolower(ltrim((string) ($config['suffix'] ?? ''), '.'));
+
+        if (!$this->isAllowedSuffix($suffix, $allowed)) {
+            throw new GenerateException(sprintf('Configured suffix [%s] is not allowed.', $suffix));
+        }
+
+        $config['suffix'] = $suffix;
+
+        $viewSuffix = ltrim((string) ($config['view_suffix'] ?? ''), '.');
+
+        if ($viewSuffix === '' || preg_match('/^[A-Za-z0-9_-]+$/', $viewSuffix) !== 1) {
+            throw new GenerateException(sprintf('Invalid view suffix [%s].', $viewSuffix));
+        }
+
+        $config['view_suffix'] = $viewSuffix;
+
+        if (!is_array($config['template_rules'] ?? null)) {
+            throw new GenerateException('template_rules must be an array.');
+        }
+
+        foreach ($config['template_rules'] as $name) {
+            if (!is_string($name)) {
+                throw new GenerateException('template_rules values must be strings.');
+            }
+        }
+
+        if (!is_array($config['template_fallback'] ?? null) || !is_array($config['allowed_suffixes'] ?? null) || !is_array($config['template_config'] ?? null)) {
+            throw new GenerateException('template_fallback, allowed_suffixes and template_config must be arrays.');
+        }
+
+        if (preg_match('/^[A-Za-z0-9_-]+$/', (string) ($config['charset'] ?? '')) !== 1) {
+            throw new GenerateException(sprintf('Invalid charset [%s].', $config['charset'] ?? ''));
+        }
+
+        $this->normalizeOverwriteMode($config['overwrite'] ?? null);
+
+        return $config;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     *
+     * @return array<string, mixed>
+     */
+    protected function withTemplate(array $data, string $template): array
+    {
+        if (trim((string) ($data['template'] ?? '')) === '') {
+            $data['template'] = $template;
+        }
+
+        return $data;
+    }
+
+    /**
+     * @throws GenerateException
+     */
+    protected function resolveSiteId(string $siteId): string
+    {
+        $siteId = trim($siteId);
+
+        if ($siteId === '') {
+            return '';
+        }
+
+        if (preg_match('/^[0-9A-Za-z_-]+$/', $siteId) !== 1) {
+            throw new GenerateException(sprintf('Invalid site_id [%s].', $siteId));
+        }
+
+        return $siteId;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     *
+     * @throws GenerateException
      */
     protected function render(array $data): string
     {
@@ -303,28 +305,33 @@ class Generator
             }
 
             throw new GenerateException(
-                sprintf('渲染模板 [%s] 失败：%s', $template, $e->getMessage()),
+                sprintf('Failed to render template [%s]: %s', $template, $e->getMessage()),
                 0,
                 $e
             );
         }
 
         if (!is_string($html)) {
-            throw new GenerateException(sprintf('渲染模板 [%s] 失败：输出缓冲异常', $template));
+            throw new GenerateException(sprintf('Failed to capture output for template [%s].', $template));
         }
 
         return $html;
     }
 
     /**
-     * 确定使用的模板名称
+     * @param array<string, mixed> $data
+     *
+     * @throws GenerateException
      */
     protected function resolveTemplate(array $data): string
     {
         $template = trim((string) ($data['template'] ?? ''));
 
         if ($template === '') {
-            foreach ($this->config['template_rules'] as $key => $name) {
+            /** @var array<string, mixed> $rules */
+            $rules = $this->config['template_rules'];
+
+            foreach ($rules as $key => $name) {
                 if (array_key_exists((string) $key, $data)) {
                     $template = (string) $name;
                     break;
@@ -333,14 +340,14 @@ class Generator
         }
 
         if ($template === '') {
-            $template = (string) $this->config['default_template'];
+            $template = (string) ($this->config['default_template'] ?: self::DEFAULT_TEMPLATE);
         }
 
         return $this->normalizeTemplateName($template);
     }
 
     /**
-     * 校验模板名，避免通过模板名穿越目录
+     * @throws GenerateException
      */
     protected function normalizeTemplateName(string $template): string
     {
@@ -352,15 +359,15 @@ class Generator
                 continue;
             }
 
-            if ($segment === '..' || !preg_match('/^[0-9A-Za-z_.-]+$/', $segment)) {
-                throw new GenerateException(sprintf('模板名称 [%s] 不合法', $template));
+            if ($segment === '..' || preg_match('/^[0-9A-Za-z_.-]+$/', $segment) !== 1) {
+                throw new GenerateException(sprintf('Invalid template name [%s].', $template));
             }
 
             $segments[] = $segment;
         }
 
         if ($segments === []) {
-            throw new GenerateException('模板名称不能为空');
+            throw new GenerateException('The template name cannot be empty.');
         }
 
         $name   = implode('/', $segments);
@@ -371,43 +378,42 @@ class Generator
         }
 
         if ($name === '') {
-            throw new GenerateException('模板名称不能为空');
+            throw new GenerateException('The template name cannot be empty.');
         }
 
         return $name;
     }
 
     /**
-     * 创建模板引擎实例
+     * @throws GenerateException
      */
     protected function engine(string $viewDir): Template
     {
         if (!class_exists(Template::class)) {
-            throw new GenerateException(
-                '未检测到模板引擎 think\Template，请先安装 topthink/think-view（ThinkPHP 8 项目默认已内置）'
-            );
+            throw new GenerateException('think\\Template is unavailable. Install topthink/think-template.');
         }
 
         $cachePath = $this->cacheRoot();
         $this->ensureDirectory($cachePath);
 
-        $config = array_merge((array) $this->config['template_config'], [
+        /** @var array<string, mixed> $extra */
+        $extra = $this->config['template_config'];
+
+        return new Template(array_merge($extra, [
             'view_path'    => rtrim(str_replace('\\', '/', $viewDir), '/') . '/',
             'view_suffix'  => $this->config['view_suffix'],
             'cache_path'   => $cachePath . '/',
-            'tpl_begin'    => $this->config['tpl_begin'],
-            'tpl_end'      => $this->config['tpl_end'],
-            'taglib_begin' => $this->config['taglib_begin'],
-            'taglib_end'   => $this->config['taglib_end'],
-        ]);
-
-        return new Template($config);
+            'tpl_begin'    => $this->config['tpl_begin'] ?? '{',
+            'tpl_end'      => $this->config['tpl_end'] ?? '}',
+            'taglib_begin' => $this->config['taglib_begin'] ?? '{',
+            'taglib_end'   => $this->config['taglib_end'] ?? '}',
+        ]));
     }
 
     /**
-     * 定位模板文件
+     * @param array<string, mixed> $data
      *
-     * 模板路径支持模板目录（template）或模板文件（template/default.html）
+     * @throws GenerateException
      */
     protected function resolveTemplateFile(array $data): string
     {
@@ -420,9 +426,9 @@ class Generator
 
             if ($file === null) {
                 throw new GenerateException(sprintf(
-                    '配置的模板路径未找到可用模板：%s（已尝试：%s）',
+                    'No template found in configured path [%s]; tried: %s.',
                     $configured,
-                    implode('、', $names)
+                    implode(', ', $names)
                 ));
             }
 
@@ -448,22 +454,25 @@ class Generator
         }
 
         throw new GenerateException(sprintf(
-            '未找到模板文件，已尝试模板：%s；自动探测目录：%s',
-            implode('、', $names),
-            implode('、', $candidates)
+            'No template found; tried: %s. Directories: %s.',
+            implode(', ', $names),
+            implode(', ', $candidates)
         ));
     }
 
     /**
-     * 模板回退列表：仅包含选定模板与显式配置的候选，不会自动回退到 index
-     *
      * @return string[]
+     *
+     * @throws GenerateException
      */
     protected function fallbackNames(string $selected): array
     {
         $names = [$selected];
 
-        foreach ($this->config['template_fallback'] as $name) {
+        /** @var array<int, mixed> $fallback */
+        $fallback = $this->config['template_fallback'];
+
+        foreach ($fallback as $name) {
             $names[] = $this->normalizeTemplateName((string) $name);
         }
 
@@ -471,8 +480,6 @@ class Generator
     }
 
     /**
-     * 在文件或目录中查找匹配的模板文件
-     *
      * @param string[] $names
      */
     protected function locateTemplate(string $path, array $names): ?string
@@ -503,9 +510,6 @@ class Generator
         return null;
     }
 
-    /**
-     * 静态文件输出根目录
-     */
     protected function outputRoot(): string
     {
         $root = $this->config['output_path'];
@@ -520,18 +524,15 @@ class Generator
             }
         }
 
-        $root = str_replace('\\', '/', $root);
+        $root = str_replace('\\', '/', (string) $root);
 
-        if (!str_starts_with($root, '/') && !preg_match('#^[A-Za-z]:/#', $root)) {
+        if (!str_starts_with($root, '/') && preg_match('#^[A-Za-z]:/#', $root) !== 1) {
             $root = rtrim(str_replace('\\', '/', (string) getcwd()), '/') . '/' . $root;
         }
 
         return rtrim($root, '/');
     }
 
-    /**
-     * 模板编译缓存目录
-     */
     protected function cacheRoot(): string
     {
         $path = $this->config['cache_path'];
@@ -547,9 +548,6 @@ class Generator
         return rtrim(str_replace('\\', '/', $path), '/');
     }
 
-    /**
-     * ThinkPHP 应用根目录，独立使用时返回 null
-     */
     protected function basePath(): ?string
     {
         if (function_exists('base_path')) {
@@ -560,7 +558,9 @@ class Generator
     }
 
     /**
-     * 判断是否可以跳过写入
+     * @param array<string, mixed> $data
+     *
+     * @throws GenerateException
      */
     protected function shouldSkip(string $target, array $data): bool
     {
@@ -584,9 +584,6 @@ class Generator
         return $targetTime >= $sourceTime;
     }
 
-    /**
-     * 模板及其同目录文件的最后修改时间，用于增量生成
-     */
     protected function sourceMtime(string $templateFile): int|false
     {
         $mtime    = filemtime($templateFile);
@@ -605,12 +602,18 @@ class Generator
     }
 
     /**
-     * overwrite 配置归一化为 always / never / if_newer
+     * @throws GenerateException
      */
     protected function overwriteMode(): string
     {
-        $value = $this->config['overwrite'];
+        return $this->normalizeOverwriteMode($this->config['overwrite']);
+    }
 
+    /**
+     * @throws GenerateException
+     */
+    protected function normalizeOverwriteMode(mixed $value): string
+    {
         if (is_bool($value)) {
             return $value ? 'always' : 'never';
         }
@@ -618,14 +621,14 @@ class Generator
         $mode = is_string($value) ? strtolower(trim($value)) : '';
 
         if (!in_array($mode, ['always', 'never', 'if_newer'], true)) {
-            throw new GenerateException(sprintf('overwrite 配置 [%s] 不支持', is_scalar($value) ? (string) $value : gettype($value)));
+            throw new GenerateException('overwrite must be always, never or if_newer.');
         }
 
         return $mode;
     }
 
     /**
-     * 扩展到目标文件中的字符编码，并同步 meta 声明
+     * @throws GenerateException
      */
     protected function convertCharset(string $html): string
     {
@@ -636,36 +639,40 @@ class Generator
         }
 
         if (!function_exists('mb_convert_encoding')) {
-            throw new GenerateException('转换字符编码需要 mbstring 扩展');
+            throw new GenerateException('Charset conversion requires the mbstring extension.');
         }
 
-        $html = mb_convert_encoding($html, $this->config['charset'], 'UTF-8');
+        $converted = (string) mb_convert_encoding($html, $this->config['charset'], 'UTF-8');
 
         return (string) preg_replace(
             '/<meta\s+charset=["\']?utf-8["\']?\s*\/?>/i',
             '<meta charset="' . $this->config['charset'] . '">',
-            $html
+            $converted
         );
     }
 
     /**
-     * 先写临时文件再重命名，避免生成半截页面
+     * @throws GenerateException
      */
     protected function writeFile(string $target, string $html): void
     {
-        $tmp = $target . '.' . bin2hex(random_bytes(6)) . '.tmp';
+        try {
+            $tmp = $target . '.' . bin2hex(random_bytes(6)) . '.tmp';
+        } catch (\Throwable $e) {
+            throw new GenerateException('Failed to create a temporary file name.', 0, $e);
+        }
 
         try {
             if (file_put_contents($tmp, $html, LOCK_EX) === false) {
-                throw new GenerateException(sprintf('写入静态文件失败：%s', $tmp));
+                throw new GenerateException(sprintf('Failed to write temporary file [%s].', $tmp));
             }
 
             if (is_file($target) && PHP_OS_FAMILY === 'Windows' && !@unlink($target)) {
-                throw new GenerateException(sprintf('无法替换已存在的静态文件：%s', $target));
+                throw new GenerateException(sprintf('Failed to replace existing file [%s].', $target));
             }
 
             if (!@rename($tmp, $target)) {
-                throw new GenerateException(sprintf('无法写入静态文件：%s', $target));
+                throw new GenerateException(sprintf('Failed to move temporary file to [%s].', $target));
             }
         } finally {
             if (is_file($tmp)) {
@@ -675,31 +682,34 @@ class Generator
     }
 
     /**
-     * 确保相对路径没有绝对段或跨目录段
+     * @throws GenerateException
      */
     protected function assertSafeRelative(string $relative): void
     {
         foreach (explode('/', $relative) as $segment) {
             if ($segment === '' || $segment === '.' || $segment === '..') {
-                throw new GenerateException(sprintf('非法的输出路径：%s', $relative));
+                throw new GenerateException(sprintf('Unsafe relative path [%s].', $relative));
             }
         }
     }
 
     /**
-     * 确保写入目标位于输出根目录内
+     * @throws GenerateException
      */
     protected function assertWithinRoot(string $root, string $target): void
     {
         if ($root === '' || !str_starts_with(str_replace('\\', '/', $target), $root . '/')) {
-            throw new GenerateException(sprintf('输出路径 [%s] 超出输出根目录 [%s]', $target, $root));
+            throw new GenerateException(sprintf('Target [%s] escapes output root [%s].', $target, $root));
         }
     }
 
-    protected function isAllowedSuffix(string $suffix): bool
+    /**
+     * @param array<int, mixed> $allowed
+     */
+    protected function isAllowedSuffix(string $suffix, array $allowed): bool
     {
-        foreach ($this->config['allowed_suffixes'] as $allowed) {
-            if (strtolower(ltrim((string) $allowed, '.')) === $suffix) {
+        foreach ($allowed as $item) {
+            if (strtolower(ltrim((string) $item, '.')) === $suffix) {
                 return true;
             }
         }
@@ -707,6 +717,9 @@ class Generator
         return false;
     }
 
+    /**
+     * @throws GenerateException
+     */
     protected function ensureDirectory(string $directory): void
     {
         if (is_dir($directory)) {
@@ -714,14 +727,16 @@ class Generator
         }
 
         if (!mkdir($directory, 0755, true) && !is_dir($directory)) {
-            throw new GenerateException(sprintf('无法创建目录：%s', $directory));
+            throw new GenerateException(sprintf('Failed to create directory [%s].', $directory));
         }
     }
 
     protected function debug(string $file): void
     {
-        if ($this->config['debug']) {
-            echo $file . PHP_EOL;
+        $logger = $this->config['logger'] ?? null;
+
+        if ($logger instanceof LoggerInterface) {
+            $logger->debug('Static HTML generated.', ['file' => $file]);
         }
     }
 }

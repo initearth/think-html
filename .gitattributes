@@ -1,0 +1,5 @@
+/tests export-ignore
+/.github export-ignore
+/phpunit.xml.dist export-ignore
+/.php-cs-fixer.dist.php export-ignore
+/.gitattributes export-ignore

@@ -1,53 +1,60 @@
 {
     "name": "initearth/think-html",
-    "authors": [
-        {
-            "name": "initearth",
-            "homepage": "https://github.com/initearth"
-        },
-        {
-            "name": "AI",
-            "role": "Developer"
-        }
-    ],
-    "description": "基于 ThinkPHP 8 的静态网站生成器，读取 template 模板并生成静态 HTML 页面",
-    "type": "library",
+    "description": "Static HTML generator for ThinkPHP 8.1 with index, list, detail and custom page APIs",
     "keywords": [
         "thinkphp",
-        "thinkphp8",
-        "static site generator",
+        "thinkphp8.1",
+        "static-site",
         "html",
         "template"
     ],
     "license": "MIT",
+    "authors": [
+        {
+            "name": "initearth",
+            "homepage": "https://github.com/initearth"
+        }
+    ],
     "require": {
-        "php": ">=8.3"
+        "php": ">=8.4",
+        "psr/log": "^3.0",
+        "topthink/framework": "^8.1",
+        "topthink/think-template": "^3.0"
     },
     "require-dev": {
-        "topthink/think-view": "^2.0"
+        "friendsofphp/php-cs-fixer": "^3.0",
+        "phpstan/phpstan": "^1.11",
+        "phpunit/phpunit": "^10.5"
     },
     "suggest": {
-        "topthink/think-view": "ThinkPHP 8 项目已内置该视图包，本包使用其渲染模板，不会随包自动安装"
+        "ext-mbstring": "Required only when converting output to a non-UTF-8 charset"
     },
     "autoload": {
         "psr-4": {
             "Initearth\\ThinkHtml\\": "src/"
         }
     },
+    "autoload-dev": {
+        "psr-4": {
+            "Tests\\": "tests/"
+        }
+    },
     "extra": {
         "think": {
             "services": [
                 "Initearth\\ThinkHtml\\Service"
-            ]
+            ],
+            "config": {
+                "think_html": "src/config.php"
+            }
         }
     },
-    "config": {
-        "preferred-install": "dist",
-        "sort-packages": true
-    },
     "scripts": {
-        "test": "@php tests/verify.php"
+        "test": "phpunit",
+        "cs-fix": "php-cs-fixer fix --using-cache=no",
+        "analyse": "phpstan analyse src --level=5 --no-progress"
     },
-    "minimum-stability": "stable",
-    "prefer-stable": true
+    "config": {
+        "sort-packages": true
+    }
 }
